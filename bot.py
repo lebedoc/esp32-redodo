@@ -21,7 +21,6 @@ latest_meta = {
     "received_at": None,
     "received_ts": None,
 }
-# Зберігаємо стан кожної батареї за mac або name, щоб не затирати валідні дані
 batteries_cache: dict[str, dict] = {}
 last_offset = 0
 polling_started = False
@@ -43,9 +42,9 @@ def send_tg_message(chat_id: str, text: str):
       "reply_markup": keyboard,
   }
   try:
-    r = requests.post(f"{TG_API_URL}/sendMessage", json=payload, timeout=10)
-    if r.status_code != 200:
-      print(f"[TG] HTTP {r.status_code}: {r.text}")
+    resp = requests.post(f"{TG_API_URL}/sendMessage", json=payload, timeout=10)
+    if resp.status_code != 200:
+      print(f"[TG] Помилка відправки HTTP {resp.status_code}: {resp.text}")
   except Exception as exc:
     print(f"[TG] Помилка відправки: {exc}")
 
@@ -112,7 +111,7 @@ def build_reply(command_text: str) -> str:
   if not bats and not ip:
     if "ip" in text:
       return "Дані з ESP32 ще не надходили (IP невідомий)."
-    return "Дані з ESP32 Redodo ще не надходили (очікуємо POST з контролера)."
+    return "Дані з ESP32 Redodo ще не надходили."
 
   if "ip" in text:
     return f"🌐 Веб-панель ESP32: http://{ip or 'невідомо'}"
@@ -157,7 +156,9 @@ def health():
 @app.post("/redodo/update")
 def redodo_update():
   data = request.get_json(silent=True) or {}
-  if data.get("key") != REDODO_KEY:
+  incoming_key = data.get("key")
+  if incoming_key != REDODO_KEY:
+    print(f"[AUTH] 401 unauthorized, отримано key={incoming_key!r}")
     return jsonify({"ok": False, "error": "unauthorized"}), 401
 
   now_ts = time.time()
@@ -181,8 +182,6 @@ def redodo_update():
       merged = dict(prev)
       merged.update(bat)
 
-      # Якщо в новому пакеті немає даних, але раніше вже були валідні дані —
-      # зберігаємо попередні значення і фіксуємо збій, щоб не показувати порожню картку
       if bat.get("has_data"):
         merged["has_data"] = True
         merged["_updated_ts"] = now_ts
