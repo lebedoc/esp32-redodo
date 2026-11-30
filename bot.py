@@ -5,9 +5,9 @@ import time
 from flask import Flask, jsonify, request
 import requests
 
-BOT_TOKEN = os.getenv("BOT_TOKEN", "8989870675:AAErA6gHpcHdIcPDlv_gAqGc9tAyBHefNuM")
+BOT_TOKEN = os.getenv("BOT_TOKEN", "8989870675:AAFZdOPxi-OjzEIX0Wl8HPs2jeg3x50MKRU")
 CHAT_ID = os.getenv("CHAT_ID", "670132933")
-REDODO_KEY = os.getenv("REDODO_KEY", "redodo_esp32_key")
+REDODO_KEY = os.getenv("REDODO_KEY", "S2e5R6g_Lebedev")
 PORT = int(os.getenv("PORT", "10000"))
 
 TG_API_URL = f"https://api.telegram.org/bot{BOT_TOKEN}"
