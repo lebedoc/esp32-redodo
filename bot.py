@@ -83,7 +83,7 @@ def format_battery(bat: dict) -> str:
 
   return (
       f"🔋 {name}\n"
-      f"• Заряд: {bat.get('soc', 0)}%\n"
+      f"• Заряд: {int(bat.get('soc', 0))}%\n"
       f"• Напруга: {float(bat.get('voltage', 0.0)):.2f} В\n"
       f"• Струм: {cur:.2f} А\n"
       f"• Потужність: {float(bat.get('power', 0.0)):.1f} Вт\n"
@@ -184,7 +184,7 @@ def redodo_update():
       merged = dict(prev)
       merged.update(bat)
 
-      if bat.get("has_data"):
+      if bool(bat.get("has_data")):
         merged["has_data"] = True
         merged["_updated_ts"] = now_ts
       elif prev.get("has_data"):
