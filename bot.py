@@ -28,8 +28,46 @@ last_offset = 0
 polling_started = False
 polling_lock = threading.Lock()
 
+BATTERY_LABELS = {
+    "BAT#1": "Батарея №1",
+    "BAT#2": "Батарея №2",
+    "BAT#3": "Батарея №3",
+    "c8:47:80:3c:d5:b4": "Батарея №1",
+    "c8:47:80:1c:9c:77": "Батарея №2",
+    "c8:47:80:3f:4e:42": "Батарея №3",
+}
 
-def send_tg_message(chat_id: str, text: str):
+
+def human_bat_name(bat: dict) -> str:
+  raw_name = str(bat.get("name", "")).strip()
+  mac = str(bat.get("mac", "")).strip().lower()
+  if raw_name in BATTERY_LABELS:
+    return BATTERY_LABELS[raw_name]
+  if mac in BATTERY_LABELS:
+    return BATTERY_LABELS[mac]
+  if raw_name.upper().startswith("BAT#"):
+    suffix = raw_name.split("#", 1)[1].strip()
+    return f"Батарея №{suffix}" if suffix else "Батарея"
+  return raw_name or "Батарея"
+
+
+def prettify_alert_text(alert: str) -> str:
+  text = alert.strip()
+  for k, v in BATTERY_LABELS.items():
+    text = text.replace(k, v)
+  return text
+
+
+def escape_html(text: str) -> str:
+  return (
+      str(text)
+      .replace("&", "&amp;")
+      .replace("<", "&lt;")
+      .replace(">", "&gt;")
+  )
+
+
+def send_tg_message(chat_id: str, text: str, parse_mode: str | None = "HTML"):
   keyboard = {
       "keyboard": [
           [{"text": "Повний статус"}, {"text": "Система 24V"}],
@@ -43,10 +81,17 @@ def send_tg_message(chat_id: str, text: str):
       "text": text,
       "reply_markup": keyboard,
   }
+  if parse_mode:
+    payload["parse_mode"] = parse_mode
+
   try:
     resp = requests.post(f"{TG_API_URL}/sendMessage", json=payload, timeout=10)
-    if resp.status_code != 200:
-      print(f"[TG] Помилка відправки HTTP {resp.status_code}: {resp.text}")
+    if resp.status_code != 200 and parse_mode:
+      fallback_payload = dict(payload)
+      fallback_payload.pop("parse_mode", None)
+      requests.post(
+          f"{TG_API_URL}/sendMessage", json=fallback_payload, timeout=10
+      )
   except Exception as exc:
     print(f"[TG] Помилка відправки: {exc}")
 
@@ -63,41 +108,43 @@ def format_age(ts: float | None) -> str:
 
 
 def format_battery(bat: dict) -> str:
-  name = bat.get("name", "BAT")
-  updated_str = format_age(bat.get("_updated_ts"))
+  title = escape_html(human_bat_name(bat))
+  updated_str = escape_html(format_age(bat.get("_updated_ts")))
 
   if not bat.get("has_data"):
     return (
-        f"🔋 {name}\n"
-        f"• Статус: немає даних BLE (спроб: {bat.get('polls', 0)}, "
-        f"збоїв: {bat.get('fails', 0)})\n"
-        f"• Оновлено: {updated_str}\n"
+        f"🔋 <b>{title}</b>\n"
+        f"• <b>Заряд:</b> <b>—</b>\n"
+        f"• Напруга: —\n"
+        f"• Струм: —\n"
+        f"• Залишок: —\n"
+        f"• Оновлено: <i>{updated_str}</i>"
     )
 
-  cur = float(bat.get("current", 0.0))
-  mode = "IDLE"
-  if cur > 0.1:
-    mode = "Зарядка (+)"
-  elif cur < -0.1:
-    mode = "Розряд (-)"
+  soc = int(bat.get("soc", 0))
+  voltage = float(bat.get("voltage", 0.0))
+  current = float(bat.get("current", 0.0))
+  rem_ah = float(bat.get("rem_ah", 0.0))
+  full_ah = float(bat.get("full_ah", 105.0))
 
   return (
-      f"🔋 {name}\n"
-      f"• Заряд: {int(bat.get('soc', 0))}%\n"
-      f"• Напруга: {float(bat.get('voltage', 0.0)):.2f} В\n"
-      f"• Струм: {cur:.2f} А\n"
-      f"• Потужність: {float(bat.get('power', 0.0)):.1f} Вт\n"
-      f"• Залишок: {float(bat.get('rem_ah', 0.0)):.1f} / "
-      f"{float(bat.get('full_ah', 105.0)):.0f} Аг\n"
-      f"• Режим: {mode}\n"
-      f"• Оновлено: {updated_str}\n"
+      f"🔋 <b>{title}</b>\n"
+      f"• <b>Заряд: {soc}%</b>\n"
+      f"• Напруга: {voltage:.2f} В\n"
+      f"• Струм: {current:.2f} А\n"
+      f"• Залишок: {rem_ah:.1f} / {full_ah:.0f} Аг\n"
+      f"• Оновлено: <i>{updated_str}</i>"
   )
 
 
 def get_ordered_batteries() -> list[dict]:
-  order = {"BAT#1": 0, "BAT#2": 1, "BAT#3": 2}
+  order = {
+      "Батарея №1": 0,
+      "Батарея №2": 1,
+      "Батарея №3": 2,
+  }
   items = list(batteries_cache.values())
-  items.sort(key=lambda b: order.get(b.get("name", ""), 99))
+  items.sort(key=lambda b: order.get(human_bat_name(b), 99))
   return items
 
 
@@ -116,30 +163,36 @@ def build_reply(command_text: str) -> str:
     return "Дані з ESP32 Redodo ще не надходили."
 
   if "ip" in text:
-    return f"🌐 Веб-панель ESP32: http://{ip or 'невідомо'}"
+    ip_safe = escape_html(ip or "невідомо")
+    return f"🌐 <b>Веб-панель ESP32:</b> <code>http://{ip_safe}</code>"
 
   if "24v" in text:
-    out = f"⚡ Система 24V (Паралель) | {format_age(received_ts)}\n\n"
+    age_safe = escape_html(format_age(received_ts))
+    out = f"⚡ <b>Система 24V (Паралель)</b> · <i>{age_safe}</i>\n\n"
     if len(bats) > 0:
-      out += format_battery(bats[0]) + "\n"
+      out += format_battery(bats[0]) + "\n\n"
     if len(bats) > 1:
-      out += format_battery(bats[1])
-    return out
+      out += format_battery(bats[1]) + "\n"
+    return out.strip()
 
   if "12v" in text:
-    out = f"🔌 Система 12V | {format_age(received_ts)}\n\n"
+    age_safe = escape_html(format_age(received_ts))
+    out = f"🔌 <b>Система 12V</b> · <i>{age_safe}</i>\n\n"
     if len(bats) > 2:
-      out += format_battery(bats[2])
-    return out
+      out += format_battery(bats[2]) + "\n"
+    return out.strip()
 
+  upd_safe = escape_html(received_at or "—")
+  age_safe = escape_html(format_age(received_ts))
+  ip_safe = escape_html(ip or "невідомо")
   out = (
-      "📊 Загальний стан Redodo\n"
-      f"Оновлено: {received_at or '—'} ({format_age(received_ts)}) | "
-      f"IP: {ip or 'невідомо'}\n\n"
+      f"📊 <b>Загальний стан Redodo</b>\n"
+      f"<i>Оновлено: {upd_safe} ({age_safe})</i>\n"
+      f"IP: <code>{ip_safe}</code>\n\n"
   )
   for bat in bats:
-    out += format_battery(bat) + "\n"
-  return out
+    out += format_battery(bat) + "\n\n"
+  return out.strip()
 
 
 @app.get("/")
@@ -195,14 +248,14 @@ def redodo_update():
 
       batteries_cache[key_id] = merged
 
-    alert = (data.get("alert") or "").strip()
+    alert = prettify_alert_text(data.get("alert") or "")
     if alert:
-      alert_to_send = f"⚠️ {alert}"
+      alert_to_send = f"⚠️ <b>{escape_html(alert)}</b>"
 
   if alert_to_send:
     threading.Thread(
         target=send_tg_message,
-        args=(str(CHAT_ID), alert_to_send),
+        args=(str(CHAT_ID), alert_to_send, "HTML"),
         daemon=True,
     ).start()
 
@@ -228,7 +281,7 @@ def telegram_polling_loop():
           text = msg.get("text", "")
           if chat_id == str(CHAT_ID) and text:
             reply = build_reply(text)
-            send_tg_message(chat_id, reply)
+            send_tg_message(chat_id, reply, "HTML")
       else:
         print(f"[TG POLL] HTTP {resp.status_code}: {resp.text}")
     except Exception as exc:
