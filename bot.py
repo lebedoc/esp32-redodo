@@ -8,7 +8,20 @@ import requests
 BOT_TOKEN = os.getenv(
     "BOT_TOKEN", "8989870675:AAFZdOPxi-OjzEIX0Wl8HPs2jeg3x50MKRU"
 )
-CHAT_ID = os.getenv("CHAT_ID", "670132933")
+# Дозволені чати та групи: особистий чат і створена група
+DEFAULT_CHAT_IDS = [
+    "670132933",
+    "-1005838852240",
+]
+
+env_chat_ids = os.getenv("ALLOWED_CHAT_IDS", "").strip()
+if env_chat_ids:
+  ALLOWED_CHAT_IDS = [
+      cid.strip() for cid in env_chat_ids.split(",") if cid.strip()
+  ]
+else:
+  ALLOWED_CHAT_IDS = list(DEFAULT_CHAT_IDS)
+
 REDODO_KEY = os.getenv("REDODO_KEY", "S2e5R6g")
 PORT = int(os.getenv("PORT", "10000"))
 
@@ -93,7 +106,12 @@ def send_tg_message(chat_id: str, text: str, parse_mode: str | None = "HTML"):
           f"{TG_API_URL}/sendMessage", json=fallback_payload, timeout=10
       )
   except Exception as exc:
-    print(f"[TG] Помилка відправки: {exc}")
+    print(f"[TG] Помилка відправки у {chat_id}: {exc}")
+
+
+def broadcast_tg_message(text: str, parse_mode: str | None = "HTML"):
+  for cid in ALLOWED_CHAT_IDS:
+    send_tg_message(cid, text, parse_mode=parse_mode)
 
 
 def format_age(ts: float | None) -> str:
@@ -205,6 +223,7 @@ def health():
         "ip": latest_meta.get("ip"),
         "received_at": latest_meta.get("received_at"),
         "batteries_count": len(batteries_cache),
+        "allowed_chats_count": len(ALLOWED_CHAT_IDS),
     })
 
 
@@ -254,8 +273,8 @@ def redodo_update():
 
   if alert_to_send:
     threading.Thread(
-        target=send_tg_message,
-        args=(str(CHAT_ID), alert_to_send, "HTML"),
+        target=broadcast_tg_message,
+        args=(alert_to_send, "HTML"),
         daemon=True,
     ).start()
 
@@ -279,7 +298,7 @@ def telegram_polling_loop():
           msg = upd.get("message") or {}
           chat_id = str((msg.get("chat") or {}).get("id", ""))
           text = msg.get("text", "")
-          if chat_id == str(CHAT_ID) and text:
+          if chat_id in ALLOWED_CHAT_IDS and text:
             reply = build_reply(text)
             send_tg_message(chat_id, reply, "HTML")
       else:
